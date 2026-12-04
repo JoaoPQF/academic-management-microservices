@@ -1,0 +1,144 @@
+package br.edu.ucsal.ms_professor.config;
+
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        return http
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session
+                        .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+                )
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+
+                        .requestMatchers(HttpMethod.GET, "/prof/professores", "/prof/professores/**", "/api/professores", "/api/professores/**").hasAnyRole("ADMIN", "PROFESSOR")
+                        .requestMatchers(HttpMethod.POST, "/prof/professores", "/prof/professores/**", "/api/professores", "/api/professores/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/prof/professores", "/prof/professores/**", "/api/professores", "/api/professores/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/prof/professores", "/prof/professores/**", "/api/professores", "/api/professores/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/prof/professores", "/prof/professores/**", "/api/professores", "/api/professores/**").hasRole("ADMIN")
+
+                        .requestMatchers("/prof/formacoes/**").hasAnyRole("ADMIN", "PROFESSOR")
+
+                        .anyRequest().authenticated()
+                )
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .jwt(jwt -> jwt
+                                .jwtAuthenticationConverter(jwtAuthenticationConverter())
+                        )
+                )
+                .build();
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public JwtDecoder jwtDecoder(@Value("${app.jwt.secret}") String jwtSecret) {
+        SecretKeySpec secretKey = new SecretKeySpec(
+                jwtSecret.getBytes(StandardCharsets.UTF_8),
+                "HmacSHA256"
+        );
+
+        return NimbusJwtDecoder
+                .withSecretKey(secretKey)
+                .build();
+    }
+
+    @Bean
+    public JwtEncoder jwtEncoder(@Value("${app.jwt.secret}") String jwtSecret) {
+        SecretKeySpec secretKey = new SecretKeySpec(
+                jwtSecret.getBytes(StandardCharsets.UTF_8),
+                "HmacSHA256"
+        );
+
+        return new NimbusJwtEncoder(new ImmutableSecret<>(secretKey));
+    }
+
+    private Converter<Jwt, AbstractAuthenticationToken> jwtAuthenticationConverter() {
+        return jwt -> {
+            Collection<GrantedAuthority> authorities = extractAuthorities(jwt);
+            return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
+        };
+    }
+
+    private Collection<GrantedAuthority> extractAuthorities(Jwt jwt) {
+        Set<String> roles = new LinkedHashSet<>();
+
+        Object roleClaim = jwt.getClaims().get("role");
+        Object rolesClaim = jwt.getClaims().get("roles");
+        Object authoritiesClaim = jwt.getClaims().get("authorities");
+
+        addRolesFromClaim(roles, roleClaim);
+        addRolesFromClaim(roles, rolesClaim);
+        addRolesFromClaim(roles, authoritiesClaim);
+
+        return roles.stream()
+                .filter(role -> role != null && !role.isBlank())
+                .map(String::trim)
+                .map(String::toUpperCase)
+                .map(role -> role.startsWith("ROLE_") ? role : "ROLE_" + role)
+                .map(SimpleGrantedAuthority::new)
+                .collect(Collectors.toSet());
+    }
+
+    private void addRolesFromClaim(Set<String> roles, Object claim) {
+        if (claim == null) {
+            return;
+        }
+
+        if (claim instanceof String roleText) {
+            String[] separatedRoles = roleText.split(",");
+
+            for (String role : separatedRoles) {
+                roles.add(role.trim());
+            }
+
+            return;
+        }
+
+        if (claim instanceof Collection<?> roleCollection) {
+            for (Object role : roleCollection) {
+                if (role != null) {
+                    roles.add(role.toString().trim());
+                }
+            }
+        }
+    }
+}
