@@ -8,7 +8,7 @@ O sistema consiste em um back-end de gestão acadêmica voltado ao gerenciamento
 
 ## Tecnologias utilizadas
 
-- Java 25 (versão de referência)
+- Java 25 
 - Spring Boot
 - Spring Cloud e Spring Cloud Gateway
 - Netflix Eureka
